@@ -1,0 +1,53 @@
+<html>
+  <head>
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.9.5/dist/ffmpeg.min.js"></script>
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>Upload a video to transcode to mp4 (x264) and play!</h3>
+    <video id="output-video" controls></video><br/>
+    <input type="file" id="uploader">
+    <p id="message"></p>
+    <script type="module">
+      // Import the module build directly from UNPKG. If you prefer a local copy,
+      // download this URL to the project and change the import to a relative path.
+      import { createFFmpeg, fetchFile } from "@ffmpeg/ffmpeg";
+
+      const ffmpeg = createFFmpeg({
+        // point to the local core file in this repo
+        corePath: './85/ffmpeg-core.js',
+        log: true,
+      });
+
+      const transcode = async ({ target: { files } }) => {
+        const message = document.getElementById('message');
+        const { name } = files[0];
+        message.innerHTML = 'Loading ffmpeg-core.js';
+        await ffmpeg.load();
+        // use fetchFile helper to convert File -> Uint8Array
+        ffmpeg.FS('writeFile', name, await fetchFile(files[0]));
+        message.innerHTML = 'Start transcoding';
+        await ffmpeg.run('-i', name, 'output.mp4');
+        message.innerHTML = 'Complete transcoding';
+        const data = ffmpeg.FS('readFile', 'output.mp4');
+
+        const video = document.getElementById('output-video');
+        video.src = URL.createObjectURL(new Blob([data.buffer], { type: 'video/mp4' }));
+      }
+
+      const elm = document.getElementById('uploader');
+      elm.addEventListener('change', transcode);
+    </script>
+  </body>
+</html>

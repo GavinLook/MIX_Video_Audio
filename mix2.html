@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<body>
+<h2>FFmpegWASM 新架构混流示例</h2>
+
+<input type="file" id="videoFile">
+<br>
+<input type="file" id="audioFile">
+<br>
+<button id="btn" disabled>开始混流</button>
+
+<pre id="log"></pre>
+
+<script src="/ffmpeg.js"></script>
+<script>
+	const log = msg => document.getElementById("log").textContent += msg + "\n";
+
+	let videoFile, audioFile;
+	const btn = document.getElementById("btn");
+
+	videoFile = document.getElementById("videoFile");
+	audioFile = document.getElementById("audioFile");
+
+	[videoFile, audioFile].forEach(input => {
+		input.addEventListener("change", () => {
+			if (videoFile.files[0] && audioFile.files[0]) {
+				btn.disabled = false;
+			}
+		});
+	});
+
+	btn.addEventListener("click", async () => {
+		btn.disabled = true;
+
+		const video = videoFile.files[0];
+		const audio = audioFile.files[0];
+
+		const ffmpeg = new FFmpegWASM.FFmpeg();
+
+		log("加载 FFmpeg...");
+		await ffmpeg.load({
+			classWorkerURL: "/ffmpeg-core.worker.js",    // 你必须提供这个文件
+			coreURL: "/ffmpeg-core.js"
+		});
+
+		log("写入 video...");
+		await ffmpeg.writeFile("video.mp4", new Uint8Array(await video.arrayBuffer()));
+
+		log("写入 audio...");
+		await ffmpeg.writeFile("audio.aac", new Uint8Array(await audio.arrayBuffer()));
+
+		log("开始混流...");
+		await ffmpeg.exec(["-i", "video.mp4", "-i", "audio.aac", "-c", "copy", "output.mp4"]);
+
+		log("读取输出...");
+		const data = await ffmpeg.readFile("output.mp4");
+
+		const blob = new Blob([data.buffer], { type: "video/mp4" });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement("a");
+		a.href = url;
+		a.download = "c.mp4";
+		a.click();
+		URL.revokeObjectURL(url);
+
+		log("完成！");
+	});
+</script>
+</body>
+</html>

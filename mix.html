@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>MP4Box.js 音视频混流示例</title>
+    
+    <!-- Using FFmpeg.wasm to perform reliable client-side muxing in the browser -->
+    <!-- Load UMD build of @ffmpeg/ffmpeg which exposes a global `FFmpeg` object -->
+    <!-- <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.3/dist/ffmpeg.min.js"></script> -->
+    <!-- <script src="https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.min.js"></script> -->
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        input { margin-bottom: 10px; }
+        button { padding: 10px 15px; background-color: #007bff; color: white; border: none; cursor: pointer; }
+        .log-box { margin-top: 20px; padding: 10px; border: 1px solid #ccc; min-height: 150px; white-space: pre-wrap; background-color: #f8f8f8; }
+    </style>
+</head>
+<body>
+
+    <h2>MP4Box.js 客户端混流</h2>
+
+    <label for="videoFile">选择 a.mp4 (视频文件):</label>
+    <input type="file" id="videoFile" accept="video/mp4"><br>
+
+    <label for="audioFile">选择 b.aac (音频文件):</label>
+    <input type="file" id="audioFile" accept="audio/aac"><br>
+
+    <button id="muxButton" disabled>开始合成 (生成 c.mp4)</button>
+
+    <div class="log-box" id="log">等待文件选择...</div>
+
+    <script>
+        // 使用 UMD 版本，通过全局 FFmpeg 访问 createFFmpeg 和 fetchFile
+        // Be defensive: different builds expose functions differently. Resolve usable functions here.
+        import { createFFmpeg, fetchFile } from '@ffmpeg/ffmpeg';
+        let createFFmpegFn = (typeof createFFmpeg === 'function') ? createFFmpeg : null;
+        let fetchFileFn = (typeof fetchFile === 'function') ? fetchFile : null;
+        if (!createFFmpegFn && typeof FFmpeg !== 'undefined') {
+            const g = FFmpeg;
+            createFFmpegFn = g.createFFmpeg || (g.default && g.default.createFFmpeg) || null;
+            fetchFileFn = g.fetchFile || (g.default && g.default.fetchFile) || null;
+        }
+        // Last resort: try window.FFmpeg
+        if (!createFFmpegFn && typeof window !== 'undefined' && window.FFmpeg) {
+            const g = window.FFmpeg;
+            createFFmpegFn = g.createFFmpeg || (g.default && g.default.createFFmpeg) || null;
+            fetchFileFn = g.fetchFile || (g.default && g.default.fetchFile) || null;
+        }
+
+        if (!createFFmpegFn) {
+            document.getElementById('log').textContent += '\n错误：无法找到 createFFmpeg 函数。请确保已加载 ffmpeg.wasm UMD，或在页面中添加脚本： https://unpkg.com/@ffmpeg/ffmpeg@0.11.3/dist/ffmpeg.min.js';
+            // Disable the button to avoid further errors
+            document.getElementById('muxButton').disabled = true;
+        }
+        const videoFileInput = document.getElementById('videoFile');
+        const audioFileInput = document.getElementById('audioFile');
+        const muxButton = document.getElementById('muxButton');
+        const logElement = document.getElementById('log');
+
+        let videoFile = null;
+        let audioFile = null;
+
+        function log(msg) {
+            const time = new Date().toLocaleTimeString();
+            logElement.textContent += `\n[${time}] ${msg}`;
+            logElement.scrollTop = logElement.scrollHeight;
+        }
+
+        [videoFileInput, audioFileInput].forEach(input => {
+            input.addEventListener('change', (e) => {
+                if (input.id === 'videoFile') videoFile = e.target.files[0];
+                else audioFile = e.target.files[0];
+                muxButton.disabled = !(videoFile && audioFile);
+                if (!muxButton.disabled) log('已选择视频和音频文件。');
+            });
+        });
+
+        muxButton.addEventListener('click', async () => {
+            muxButton.disabled = true;
+            log('准备运行 ffmpeg.wasm —— 请稍候（首次加载会下载 wasm，可能较慢）...');
+
+            // Attempt multiple corePath candidates (some CDNs/package layouts differ).
+            const coreCandidates = [
+                './ffmpeg-core.js',
+                'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.min.js'
+            ];
+
+            // async function tryLoadFFmpeg(candidates) {
+            //     let lastErr = null;
+            //     for (const corePath of candidates) {
+            //         log(`尝试加载 ffmpeg core: ${corePath}`);
+            //         // use the resolved createFFmpeg function
+            //         const ffmpeg = createFFmpeg({ log: true, corePath });
+            //         try {
+            //             await ffmpeg.load();
+            //             log(`ffmpeg core 加载成功: ${corePath}`);
+            //             return ffmpeg;
+            //         } catch (err) {
+            //             lastErr = err;
+            //             log(`加载失败: ${corePath} -> ${err && (err.message || err)}`);
+            //         }
+            //     }
+            //     // Last resort: try default corePath
+            //     try {
+            //         log('尝试使用 createFFmpeg 默认 corePath...');
+            //         const ffmpeg = createFFmpeg({ log: true });
+            //         await ffmpeg.load();
+            //         log('ffmpeg core 加载成功（默认路径）');
+            //         return ffmpeg;
+            //     } catch (err) {
+            //         lastErr = lastErr || err;
+            //     }
+            //     throw new Error(`无法加载 ffmpeg core。最后一次错误: ${lastErr && (lastErr.message || lastErr)}`);
+            // }
+
+            try {
+                log('正在加载 ffmpeg core（大约 2-8 MB，根据网络）...');
+                // var ffmpeg = await tryLoadFFmpeg(coreCandidates);
+                const ffmpeg = createFFmpeg({ log: true });
+
+                // 写入用户上传的文件到内存文件系统
+                log(`写入 ${videoFile.name} 到虚拟文件系统...`);
+                const videoData = new Uint8Array(await videoFile.arrayBuffer());
+                ffmpeg.FS('writeFile', 'video.mp4', videoData);
+                log(`写入 ${audioFile.name} 到虚拟文件系统...`);
+                const audioData = new Uint8Array(await audioFile.arrayBuffer());
+                ffmpeg.FS('writeFile', 'audio.aac', audioData);
+
+                // 运行 ffmpeg：直接拷贝流以避免转码，速度更快
+                // 如果音频是 ADTS/RAW，ffmpeg 可以识别；否则可能需要 -f adts
+                log('开始执行 mux（拷贝流）: ffmpeg -i video.mp4 -i audio.aac -c copy output.mp4');
+                await ffmpeg.run('-i', 'video.mp4', '-i', 'audio.aac', '-c', 'copy', 'output.mp4');
+
+                log('生成完成，读取输出文件...');
+                const data = ffmpeg.FS('readFile', 'output.mp4');
+                const blob = new Blob([data.buffer], { type: 'video/mp4' });
+                const url = URL.createObjectURL(blob);
+
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'c.mp4';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+
+                log('c.mp4 已生成并触发下载。');
+            } catch (err) {
+                log('错误: ' + (err.message || err));
+                console.error(err);
+            } finally {
+                muxButton.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>

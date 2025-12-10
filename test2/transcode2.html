@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FFmpeg.wasm Merge MP4 + AAC (Local)</title>
+  
+  <script type="text/javascript" src="./lib/ffmpeg.js"></script>
+  <script type="text/javascript" src="./lib/ffmpeg-util.js"></script>
+  
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    #message { margin-top: 10px; color: #333; font-weight: bold; }
+    video { display: block; margin-top: 10px; background: #000; }
+  </style>
+</head>
+<body>
+  <h3>Upload MP4 Video and AAC Audio to merge</h3>
+  
+  <label>Video (.mp4): <input type="file" id="video-uploader" accept=".mp4"></label><br><br>
+  <label>Audio (.aac): <input type="file" id="audio-uploader" accept=".aac"></label><br><br>
+  
+  <button id="merge-btn">Merge Video & Audio</button>
+  <p id="message"></p>
+  <video id="output-video" controls width="600"></video>
+
+  <script>
+    // FFmpegWASM 和 FFmpegUtil 现在是全局变量，因为我们使用了 UMD 版本
+    const { FFmpeg } = FFmpegWASM;
+    const { fetchFile } = FFmpegUtil;
+    let ffmpeg = null;
+
+	const toBlobURL = async (url, mimeType) => {
+      const resp = await fetch(url);
+      if (!resp.ok) {
+          throw new Error(`无法找到文件: ${url} (状态码: ${resp.status})`);
+      }
+      const body = await resp.blob();
+      return URL.createObjectURL(new Blob([body], { type: mimeType }));
+    };
+    const initFFmpeg = async () => {
+      if (ffmpeg) return;
+
+      const message = document.getElementById('message');
+      message.innerText = "Loading FFmpeg core... (This may take a moment)";
+
+      ffmpeg = new FFmpeg();
+
+      ffmpeg.on("log", ({ message }) => console.log(message));
+      ffmpeg.on("progress", ({ progress, time }) => {
+        document.getElementById('message').innerText =
+          `Progress: ${(progress * 100).toFixed(1)} %`;
+      });
+
+      try {
+	    const baseURL = './lib';
+        await ffmpeg.load({
+          coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
+          wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
+        });
+        message.innerText = "FFmpeg Loaded. Ready to merge.";
+      } catch (error) {
+        console.error("FFmpeg Load Error:", error);
+        message.innerText = "Error loading FFmpeg. Check console.";
+      }
+    };
+
+    const mergeVideoAudio = async () => {
+      const videoEl = document.getElementById('video-uploader');
+      const audioEl = document.getElementById('audio-uploader');
+      const message = document.getElementById('message');
+
+      if (!videoEl.files[0] || !audioEl.files[0]) {
+        alert('Please select both video and audio files');
+        return;
+      }
+
+      await initFFmpeg();
+
+      const videoFile = videoEl.files[0];
+      const audioFile = audioEl.files[0];
+
+      message.innerText = "Writing files to virtual memory...";
+      
+      await ffmpeg.writeFile('input.mp4', await fetchFile(videoFile));
+      await ffmpeg.writeFile('input.aac', await fetchFile(audioFile));
+
+      message.innerText = "Merging... (Please wait)";
+
+      await ffmpeg.exec([
+        '-i', 'input.mp4',
+        '-i', 'input.aac',
+        '-c:v', 'copy',
+        '-c:a', 'aac', 
+        'output.mp4'
+      ]);
+
+      message.innerText = "Merge complete! Displaying video...";
+
+      const data = await ffmpeg.readFile('output.mp4');
+      const video = document.getElementById('output-video');
+      video.src = URL.createObjectURL(new Blob([data.buffer], { type: 'video/mp4' }));
+    };
+
+    document.getElementById('merge-btn').addEventListener('click', mergeVideoAudio);
+  </script>
+</body>
+</html>
